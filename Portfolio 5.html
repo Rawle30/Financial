@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Portfolio Tracker</title>
+    <style>
+        body { font-family: Arial, sans-serif; margin: 10px; transition: background 0.3s, color 0.3s; font-size: 14px; } /* Reduced margins and font size */
+        body.dark { background: #222; color: #eee; }
+        header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; } /* Reduced margin */
+        h1 { margin: 0; font-size: 1.5em; } /* Smaller header */
+        button { padding: 6px 12px; margin: 3px; cursor: pointer; font-size: 0.9em; } /* Smaller buttons */
+        #summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; padding: 10px; background: #f0f0f0; border-radius: 8px; } /* Compact summary */
+        body.dark #summary { background: #444; }
+        #summary p { margin: 0; font-weight: bold; font-size: 1em; } /* Smaller font */
+        .green { color: #4caf50; }
+        .red { color: #f44336; }
+        table { border-collapse: collapse; margin: 10px 0; min-width: 1200px; font-size: 0.9em; } /* Reduced min-width and font */
+        th, td { border: 1px solid #ddd; padding: 6px; text-align: center; white-space: nowrap; } /* Reduced padding */
+        body.dark th, body.dark td { border-color: #555; }
+        th { background: #f4f4f4; cursor: col-resize; }
+        body.dark th { background: #555; }
+        .editable-cell { background: #fff; }
+        body.dark .editable-cell { background: #333; }
+        input[type=date] { background: #fff; color: #000; border: none; width: 100%; padding: 6px; box-sizing: border-box; font-size: 0.9em; }
+        body.dark input[type=date] { background: #333; color: #eee; }
+        #controls { margin: 10px 0; } /* Reduced margin */
+        #tableWrapper { max-height: 250px; overflow: auto; border: 1px solid #ddd; border-radius: 8px; will-change: transform; } /* Compact table */
+        body.dark #tableWrapper { border-color: #555; }
+        @media (max-width: 768px) {
+            #summary { grid-template-columns: 1fr; }
+        }
+    </style>
+</head>
+<body>
+    <header>
+        <h1>Portfolio Tracker</h1>
+        <button>Toggle Dark Mode</button>
+    </header>
+    <div id="summary">
+        <p id="invested">Invested: $0.00</p>
+        <p id="value">Value: $0.00</p>
+        <p id="gain">Gain/Loss: $0.00</p>
+        <p id="monthly">This Month Invested: $0.00</p>
+        <p id="shares">Effective Shares: 0</p>
+        <p id="dividendsTotal">Total Dividends: $0.00</p> <!-- New summary for total dividends -->
+        <p id="best">Best Performer: -</p>
+        <p id="worst">Worst Performer: -</p>
+    </div>
+    <div id="tableWrapper">
+        <table id="portfolioTable">
+            <thead>
+                <tr>
+                    <th>Type</th>
+                    <th>Ticker</th>
+                    <th>Qty</th>
+                    <th>Purchase</th>
+                    <th>Current</th>
+                    <th>Sector</th>
+                    <th>Div</th>
+                    <th>Action</th>
+                    <th>Date</th>
+                    <th>Bkr</th>
+                    <th>Opt Mult</th>
+                    <th>Exit</th>
+                    <th>Exit Date</th>
+                    <th>Alert Price</th> <!-- New column for alert price -->
+                </tr>
+            </thead>
+            <tbody></tbody>
+        </table>
+    </div>
+    <div id="controls">
+        <button id="addRowBtn">Add Row</button>
+        <button id="recalcBtn">Recalculate</button>
+        <button id="updatePricesBtn">Update Prices</button>
+        <button id="saveBtn">Save</button>
+        <button id="exportBtn">Export CSV</button>
+        <label>Import CSV: <input type="file" id="csvInput" accept=".csv"></label>
+    </div>
+    <script>
+        const API_KEY = 'demo'; // Works for most US stocks out-of-the-box. Get your free unlimited key at https://www.alphavantage.co/support/#api-key
+        const table = document.querySelector('#portfolioTable tbody');
+        const typeOptions = ['Stock', 'Option', 'ETF', 'Dividend'];
+        const actionOptions = ['Buy', 'Sell', 'Dividend'];
+        const sectorOptions = ['Tech', 'Finance', 'Health', 'Energy', 'Consumer', 'Utilities', 'Other'];
+        const brokerOptions = ['Schwab', 'E*Trade', 'Fidelity', 'Webull', 'Robinhood'];
+        function createDropdown(options, value = '') {
+            const td = document.createElement('td');
+            const select = document.createElement('select');
+            options.forEach(opt => {
+                const o = document.createElement('option');
+                o.value = opt; o.text = opt;
+                if (opt === value) o.selected = true;
+                select.appendChild(o);
+            });
+            td.appendChild(select);
+            return td;
+        }
+        function createCell(value = '') {
+            const td = document.createElement('td');
+            td.contentEditable = true;
+            td.innerText = value;
+            td.classList.add('editable-cell');
+            return td;
+        }
+        function createDateCell(value = '') {
+            const td = document.createElement('td');
+            const input = document.createElement('input');
+            input.type = 'date';
+            input.value = value;
+            td.appendChild(input);
+            return td;
+        }
+        function toFloat(val) {
+            const num = parseFloat(val);
+            return isNaN(num) ? 0 : num;
+        }
+        function addRow() {
+            const tr = document.createElement('tr');
+            tr.appendChild(createDropdown(typeOptions));
+            tr.appendChild(createCell('')); // Ticker
+            tr.appendChild(createCell('')); // Quantity
+            tr.appendChild(createCell('')); // Purchase
+            tr.appendChild(createCell('')); // Current
+            tr.appendChild(createDropdown(sectorOptions));
+            tr.appendChild(createCell('')); // Dividend
+            tr.appendChild(createDropdown(actionOptions));
+            tr.appendChild(createDateCell('')); // Date
+            tr.appendChild(createDropdown(brokerOptions));
+            tr.appendChild(createCell('1')); // Multiplier
+            tr.appendChild(createCell('')); // Exit
+            tr.appendChild(createDateCell('')); // Exit Date
+            tr.appendChild(createCell('')); // Alert Price
+            table.appendChild(tr);
+            return tr;
+        }
+        function readRow(row) {
+            const c = row.cells;
+            const parseDate = (txt) => {
+                const str = txt.trim();
+                if (!str) return null;
+                const d = new Date(str);
+                return isNaN(d.getTime()) ? null : d;
+            };
+            return {
+                type: c[0].querySelector('select').value,
+                ticker: c[1].innerText.trim().toUpperCase(),
+                quantity: toFloat(c[2].innerText),
+                purchase: toFloat(c[3].innerText),
+                current: toFloat(c[4].innerText),
+                sector: c[5].querySelector('select').value,
+                dividend: toFloat(c[6].innerText),
+                action: c[7].querySelector('select').value,
+                date: parseDate(c[8].querySelector('input').value),
+                broker: c[9].querySelector('select').value,
+                multiplier: toFloat(c[10].innerText) || 1,
+                exit: toFloat(c[11].innerText),
+                exitDate: parseDate(c[12].querySelector('input').value),
+                alertPrice: toFloat(c[13].innerText)
+            };
+        }
+        async function fetchPrice(ticker) {
+            const url = `https://www.alphavantage.co/query?function=GLOBAL_QUOTE&symbol=${ticker}&apikey=${API_KEY}`;
+            const res = await fetch(url);
+            const data = await res.json();
+            const price = parseFloat(data['Global Quote']?.['05. price']);
+            return isNaN(price) ? null : price;
+        }
+        async function updatePrices() {
+            const tickerCells = {}; // ticker -> [cells to update]
+            const tickerAlerts = {}; // ticker -> [alert prices]
+            for (const row of table.rows) {
+                const r = readRow(row);
+                if (r.ticker && r.action === 'Buy') {
+                    tickerCells[r.ticker] = tickerCells[r.ticker] || [];
+                    tickerCells[r.ticker].push(row.cells[4]);
+                    if (r.alertPrice > 0) {
+                        tickerAlerts[r.ticker] = r.alertPrice;
+                    }
+                }
+            }
+            for (const ticker in tickerCells) {
+                let price = null;
+                try {
+                    price = await fetchPrice(ticker);
+                } catch (e) {
+                    console.warn(`Failed for ${ticker}`, e);
+                }
+                if (price !== null) {
+                    const fmt = price.toFixed(2);
+                    tickerCells[ticker].forEach(cell => cell.innerText = fmt);
+                    if (tickerAlerts[ticker] && price > tickerAlerts[ticker]) {
+                        alert(`Alert: ${ticker} price (${fmt}) has exceeded your alert threshold (${tickerAlerts[ticker].toFixed(2)})!`);
+                    }
+                }
+                await new Promise(r => setTimeout(r, 12500)); // ~5 calls/min
+            }
+            recalculate();
+        }
+        function recalculate() {
+            let invested = 0, value = 0, shares = 0, thisMonthInvested = 0, totalDividends = 0;
+            const perf = [];
+            const now = new Date();
+            const currentMonthKey = now.toLocaleString('default', { month: 'short' }) + ' ' + now.getFullYear();
+            const dividends = {}, holdings = {}, sectors = {}, months = {}, types = {};
+            [...table.rows].forEach(row => {
+                const r = readRow(row);
+                if (!r.ticker || r.quantity <= 0 || r.purchase < 0) return;
+                const mult = r.type === 'Option' ? r.multiplier : 1;
+                const isOpen = r.action === 'Buy';
+                const price = isOpen ? (r.current || 0) : (r.exit || 0);
+                if (price <= 0) return;
+                const posValue = r.quantity * price * mult;
+                value += posValue + r.dividend;
+                if (isOpen) {
+                    const cost = r.quantity * r.purchase * mult;
+                    invested += cost;
+                    shares += r.quantity * mult;
+                    holdings[r.ticker] = (holdings[r.ticker] || 0) + r.quantity * mult;
+                    sectors[r.sector] = (sectors[r.sector] || 0) + r.quantity * mult;
+                    types[r.type] = (types[r.type] || 0) + r.quantity * mult;
+                    if (r.date) {
+                        const mKey = r.date.toLocaleString('default', { month: 'short' }) + ' ' + r.date.getFullYear();
+                        if (mKey === currentMonthKey) thisMonthInvested += cost;
+                    }
+                }
+                // Dividends (always)
+                dividends[r.ticker] = (dividends[r.ticker] || 0) + r.dividend;
+                totalDividends += r.dividend;
+                // Monthly net effective shares
+                if (r.date && (r.action === 'Buy' || r.action === 'Sell')) {
+                    const sign = r.action === 'Buy' ? 1 : -1;
+                    const mKey = r.date.toLocaleString('default', { month: 'short' }) + ' ' + r.date.getFullYear();
+                    months[mKey] = (months[mKey] || 0) + sign * r.quantity * mult;
+                }
+                // Performance
+                if (r.action === 'Buy' || r.action === 'Sell') {
+                    const gain = (price - r.purchase) * r.quantity * mult + r.dividend;
+                    perf.push({ ticker: r.ticker, gain });
+                }
+            });
+            const gainTotal = value - invested;
+            let best = '-', worst = '-';
+            if (perf.length > 0) {
+                perf.sort((a, b) => b.gain - a.gain);
+                best = perf[0].ticker;
+                worst = perf[perf.length - 1].ticker;
+            }
+            updateSummary(invested, value, gainTotal, thisMonthInvested, shares, totalDividends, best, worst);
+        }
+        function updateSummary(inv, val, gn, mon, sh, div, bst, wst) {
+            document.getElementById('invested').innerText = `Invested: $${inv.toFixed(2)}`;
+            document.getElementById('value').innerText = `Value: $${val.toFixed(2)}`;
+            const gainEl = document.getElementById('gain');
+            gainEl.innerText = `Gain/Loss: $${gn.toFixed(2)}`;
+            gainEl.className = gn > 0 ? 'green' : gn < 0 ? 'red' : '';
+            document.getElementById('monthly').innerText = `This Month Invested: $${mon.toFixed(2)}`;
+            document.getElementById('shares').innerText = `Effective Shares: ${sh.toFixed(0)}`;
+            document.getElementById('dividendsTotal').innerText = `Total Dividends: $${div.toFixed(2)}`; /* New dividends total */
+            document.getElementById('best').innerText = `Best: ${bst}`;
+            document.getElementById('worst').innerText = `Worst: ${wst}`;
+        }
+        function save() {
+            const rows = [...table.rows].map(row => [...row.cells].map(cell => {
+                const sel = cell.querySelector('select');
+                const inp = cell.querySelector('input');
+                return sel ? sel.value : inp ? inp.value : cell.innerText.trim();
+            }));
+            localStorage.setItem('portfolioData', JSON.stringify(rows));
+            localStorage.setItem('darkMode', document.body.classList.contains('dark') ? '1' : '0');
+        }
+        function load() {
+            const data = JSON.parse(localStorage.getItem('portfolioData') || '[]');
+            table.innerHTML = '';
+            if (data.length === 0) {
+                addSampleData();
+            } else {
+                data.forEach(rowData => {
+                    const tr = document.createElement('tr');
+                    rowData.forEach((val, i) => {
+                        let td;
+                        if (i === 0) td = createDropdown(typeOptions, val);
+                        else if (i === 5) td = createDropdown(sectorOptions, val);
+                        else if (i === 7) td = createDropdown(actionOptions, val);
+                        else if (i === 9) td = createDropdown(brokerOptions, val);
+                        else if (i === 8 || i === 12) td = createDateCell(val);
+                        else td = createCell(val);
+                        tr.appendChild(td);
+                    });
+                    table.appendChild(tr);
+                });
+            }
+            recalculate();
+        }
+        function addSampleData() {
+            // Sample AAPL
+            const tr1 = addRow();
+            tr1.cells[0].querySelector('select').value = 'Stock';
+            tr1.cells[1].innerText = 'AAPL';
+            tr1.cells[2].innerText = '10';
+            tr1.cells[3].innerText = '150';
+            tr1.cells[4].innerText = '200'; // Sample current price
+            tr1.cells[5].querySelector('select').value = 'Tech';
+            tr1.cells[6].innerText = '5';
+            tr1.cells[7].querySelector('select').value = 'Buy';
+            tr1.cells[8].querySelector('input').value = '2023-01-01';
+            tr1.cells[9].querySelector('select').value = 'Schwab';
+            tr1.cells[10].innerText = '1';
+            tr1.cells[11].innerText = '';
+            tr1.cells[12].querySelector('input').value = '';
+
+            // Sample MSFT
+            const tr2 = addRow();
+            tr2.cells[0].querySelector('select').value = 'Stock';
+            tr2.cells[1].innerText = 'MSFT';
+            tr2.cells[2].innerText = '5';
+            tr2.cells[3].innerText = '300';
+            tr2.cells[4].innerText = '350'; // Sample current price
+            tr2.cells[5].querySelector('select').value = 'Tech';
+            tr2.cells[6].innerText = '10';
+            tr2.cells[7].querySelector('select').value = 'Buy';
+            tr2.cells[8].querySelector('input').value = '2023-02-01';
+            tr2.cells[9].querySelector('select').value = 'Fidelity';
+            tr2.cells[10].innerText = '1';
+            tr2.cells[11].innerText = '';
+            tr2.cells[12].querySelector('input').value = '';
+
+            // Sample sold position
+            const tr3 = addRow();
+            tr3.cells[0].querySelector('select').value = 'Stock';
+            tr3.cells[1].innerText = 'GOOG';
+            tr3.cells[2].innerText = '8';
+            tr3.cells[3].innerText = '100';
+            tr3.cells[4].innerText = '';
+            tr3.cells[5].querySelector('select').value = 'Tech';
+            tr3.cells[6].innerText = '0';
+            tr3.cells[7].querySelector('select').value = 'Sell';
+            tr3.cells[8].querySelector('input').value = '2023-03-01';
+            tr3.cells[9].querySelector('select').value = 'Webull';
+            tr3.cells[10].innerText = '1';
+            tr3.cells[11].innerText = '120';
+            tr3.cells[12].querySelector('input').value = '2023-03-15';
+
+            // Add more sample rows to trigger vertical scroll
+            for (let i = 0; i < 20; i++) {
+                const tr = addRow();
+                tr.cells[0].querySelector('select').value = 'Stock';
+                tr.cells[1].innerText = `TICK${i}`;
+                tr.cells[2].innerText = '1';
+                tr.cells[3].innerText = '100';
+                tr.cells[4].innerText = '110';
+                tr.cells[5].querySelector('select').value = 'Other';
+                tr.cells[6].innerText = '0';
+                tr.cells[7].querySelector('select').value = 'Buy';
+                tr.cells[8].querySelector('input').value = '2023-04-01';
+                tr.cells[9].querySelector('select').value = 'Robinhood';
+                tr.cells[10].innerText = '1';
+                tr.cells[11].innerText = '';
+                tr.cells[12].querySelector('input').value = '';
+            }
+
+            save();
+        }
+        function exportCSV() {
+            const rows = [...table.rows].map(row => [...row.cells].map(cell => {
+                const sel = cell.querySelector('select');
+                const inp = cell.querySelector('input');
+                const v = sel ? sel.value : inp ? inp.value : cell.innerText.trim();
+                return `"${v.replace(/"/g, '""')}"`;
+            }).join(','));
+            const blob = new Blob([rows.join('\n')], { type: 'text/csv' });
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(blob);
+            a.download = 'portfolio.csv';
+            a.click();
+        }
+        function importCSV(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = ev => {
+                const lines = ev.target.result.split(/\r?\n/).filter(Boolean);
+                table.innerHTML = '';
+                lines.forEach(line => {
+                    const cells = line.match(/(".*?"|[^",]+)(?=\s*,|\s*$)/g) || [];
+                    const cleaned = cells.map(c => c.replace(/^"|"$/g, '').replace(/""/g, '"').trim());
+                    const tr = document.createElement('tr');
+                    cleaned.forEach((val, i) => {
+                        let td;
+                        if (i === 0) td = createDropdown(typeOptions, val);
+                        else if (i === 5) td = createDropdown(sectorOptions, val);
+                        else if (i === 7) td = createDropdown(actionOptions, val);
+                        else if (i === 9) td = createDropdown(brokerOptions, val);
+                        else if (i === 8 || i === 12) td = createDateCell(val);
+                        else td = createCell(val);
+                        tr.appendChild(td);
+                    });
+                    table.appendChild(tr);
+                });
+                recalculate();
+                save();
+            };
+            reader.readAsText(file);
+        }
+        function toggleDarkMode() {
+            document.body.classList.toggle('dark');
+            localStorage.setItem('darkMode', document.body.classList.contains('dark') ? '1' : '0');
+            recalculate(); // Redraw charts with new theme
+        }
+        // Column resizing functionality
+        function initColumnResizing() {
+            const headers = document.querySelectorAll('#portfolioTable th');
+            let resizingColumn = null;
+            let startX = 0;
+            let startWidth = 0;
+
+            headers.forEach(header => {
+                header.addEventListener('mousedown', (e) => {
+                    if (e.offsetX > header.clientWidth - 10) { // Resize grip area
+                        resizingColumn = header;
+                        startX = e.clientX;
+                        startWidth = header.clientWidth;
+                        e.preventDefault();
+                    }
+                });
+            });
+
+            document.addEventListener('mousemove', (e) => {
+                if (resizingColumn) {
+                    const delta = e.clientX - startX;
+                    resizingColumn.style.width = `${startWidth + delta}px`;
+                    e.preventDefault();
+                }
+            });
+
+            document.addEventListener('mouseup', () => {
+                resizingColumn = null;
+            });
+        }
+        document.addEventListener('DOMContentLoaded', () => {
+            document.getElementById('addRowBtn').addEventListener('click', () => { addRow(); save(); recalculate(); });
+            document.getElementById('recalcBtn').addEventListener('click', recalculate);
+            document.getElementById('updatePricesBtn').addEventListener('click', updatePrices);
+            document.getElementById('saveBtn').addEventListener('click', save);
+            document.getElementById('exportBtn').addEventListener('click', exportCSV);
+            document.getElementById('csvInput').addEventListener('change', importCSV);
+            document.querySelector('header button').addEventListener('click', toggleDarkMode);
+            if (localStorage.getItem('darkMode') === '1') document.body.classList.add('dark');
+            load();
+            initColumnResizing(); // Initialize column resizing
+            let debounce;
+            const debounceFunction = () => {
+                clearTimeout(debounce);
+                debounce = setTimeout(() => { recalculate(); save(); }, 400);
+            };
+            table.addEventListener('input', debounceFunction);
+            table.addEventListener('change', debounceFunction); // Added for date inputs
+            updatePrices(); // Initial update
+            setInterval(updatePrices, 300000); // Update every 5 minutes for real-time feel (adjust as needed for API limits)
+        });
+    </script>
+</body>
+</html>
